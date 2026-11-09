@@ -6,6 +6,8 @@ import {
   orderLines,
   formClosesAt,
   itemNote,
+  belowPickupMinimum,
+  pickupMinimumMessage,
   orderTotalCents,
   serviceOpen,
   sheetTabName,
@@ -64,6 +66,34 @@ describe("orderLines", () => {
   it("allows wreaths without trees", () => {
     const lines = orderLines({ service: "dropoff", trees: 0, wreaths: 1, additionalSupportDollars: 0 });
     expect(lines.map((l) => l.kind)).toEqual(["wreath"]);
+  });
+});
+
+describe("belowPickupMinimum", () => {
+  const order = (service: "pickup" | "dropoff", trees: number, wreaths: number, extra = 0) => ({
+    service,
+    trees,
+    wreaths,
+    additionalSupportDollars: extra,
+  });
+
+  it("flags a pickup that totals less than one tree", () => {
+    expect(belowPickupMinimum(order("pickup", 0, 1))).toBe(true);
+    expect(belowPickupMinimum(order("pickup", 0, 1, 9.99))).toBe(true);
+  });
+
+  it("counts wreaths and additional support toward the minimum", () => {
+    expect(belowPickupMinimum(order("pickup", 1, 0))).toBe(false);
+    expect(belowPickupMinimum(order("pickup", 0, 2))).toBe(false);
+    expect(belowPickupMinimum(order("pickup", 0, 1, 10))).toBe(false);
+  });
+
+  it("follows the pickup tree price and leaves drop-offs alone", () => {
+    expect(belowPickupMinimum(order("pickup", 0, 2), { ...settings, pickupTreeDollars: 25 })).toBe(true);
+    expect(pickupMinimumMessage({ ...settings, pickupTreeDollars: 25 })).toBe(
+      "A minimum of $25 is required for all pickups.",
+    );
+    expect(belowPickupMinimum(order("dropoff", 0, 1))).toBe(false);
   });
 });
 

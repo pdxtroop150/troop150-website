@@ -11,10 +11,12 @@ import {
   type TreeRecyclingEnv,
 } from "../../src/lib/treeRecycling/functionEnv";
 import {
+  belowPickupMinimum,
   formatPhone,
   orderLines,
   phoneDigits,
   itemNote,
+  pickupMinimumMessage,
   serviceOpen,
   settings,
   validateRequest,
@@ -30,6 +32,9 @@ export const onRequestPost: PagesFunction<TreeRecyclingEnv> = async ({ request, 
     return json({ error: "Please correct the highlighted fields.", fields: errors }, 400);
   }
   const service = order.service as Service;
+  if (belowPickupMinimum(order)) {
+    return json({ error: pickupMinimumMessage() }, 400);
+  }
   if (!serviceOpen(service, new Date())) {
     return json(
       {

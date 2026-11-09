@@ -1,11 +1,13 @@
 import {
   CONFIRMATION_STORAGE_KEY,
   MAX_INSTRUCTIONS_LENGTH,
+  belowPickupMinimum,
   describeItems,
   formatDollars,
   formatPhoneAsTyped,
   orderLines,
   orderTotalCents,
+  pickupMinimumMessage,
   prices,
   serviceOpen,
   settings,
@@ -149,6 +151,7 @@ export default function TreeRecyclingForm() {
   // The customer kept their address over our correction, so it can't be used.
   const [declined, setDeclined] = useState(false);
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const minimumDialogRef = useRef<HTMLDialogElement>(null);
 
   useEffect(() => {
     const now = new Date();
@@ -305,6 +308,12 @@ export default function TreeRecyclingForm() {
     const found = validateRequest(request);
     setErrors(found);
     if (focusFirst(found)) {
+      return;
+    }
+
+    // Checked before the address so a too-small order doesn't cost a lookup.
+    if (belowPickupMinimum(request)) {
+      minimumDialogRef.current?.showModal();
       return;
     }
 
@@ -760,6 +769,20 @@ export default function TreeRecyclingForm() {
           </div>
         </>
       )}
+    </dialog>
+
+    <dialog
+      ref={minimumDialogRef}
+      className="not-prose w-[calc(100%-2rem)] max-w-md rounded-lg border border-border p-6 text-text backdrop:bg-black/50"
+      aria-labelledby="minimum-title"
+      onClose={() => document.getElementById("trees")?.focus()}
+    >
+      <p id="minimum-title" className="mb-6 font-semibold text-dark">
+        {pickupMinimumMessage()}
+      </p>
+      <button type="button" className="btn btn-primary" onClick={() => minimumDialogRef.current?.close()}>
+        OK
+      </button>
     </dialog>
     </>
   );

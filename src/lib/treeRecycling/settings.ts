@@ -262,6 +262,25 @@ export function orderTotalCents(lines: OrderLine[]): number {
   return lines.reduce((total, line) => total + line.quantity * line.unitCents, 0);
 }
 
+/**
+ * A pickup must total at least one tree's pickup price, including any
+ * additional support, so nobody books a trip for a lone wreath.
+ */
+export function belowPickupMinimum(
+  r: Pick<RecyclingRequest, "service" | "trees" | "wreaths" | "additionalSupportDollars">,
+  s: TreeRecyclingSettings = settings,
+): boolean {
+  if (r.service !== "pickup") {
+    return false;
+  }
+  const lines = orderLines({ ...r, service: "pickup" }, s);
+  return orderTotalCents(lines) < s.pickupTreeDollars * 100;
+}
+
+export function pickupMinimumMessage(s: TreeRecyclingSettings = settings): string {
+  return `A minimum of $${s.pickupTreeDollars} is required for all pickups.`;
+}
+
 export function formatDollars(cents: number): string {
   return `$${(cents / 100).toFixed(cents % 100 === 0 ? 0 : 2)}`;
 }
