@@ -204,7 +204,7 @@ cash, or check.
 | Page | `src/content/pages/treerecycling.mdx` |
 | Form | `src/layouts/components/TreeRecyclingForm.tsx` (React island) |
 | Confirmation page | `src/pages/treerecycling/confirmation.astro` |
-| Shared logic | `src/lib/treeRecycling/` (settings and validation, service area, Google address validation, Square client, Google Sheets client, webhook signatures), with Vitest tests beside each file |
+| Shared logic | `src/lib/treeRecycling/` (settings and validation, service area, Google address validation, Square client, Google Sheets client, webhook signatures, order lock), with Vitest tests beside each file |
 | Server functions | `functions/tree-recycling/` (Cloudflare Pages Functions) |
 | Local webhook replay | `scripts/send-test-webhook.mjs` |
 
@@ -273,9 +273,25 @@ When Square sends `payment.updated`, the webhook function:
    continues only if it's `COMPLETED`.
 3. Fetches the order and ignores it unless it carries the tree recycling
    `source` marker.
-4. Appends the row to the `<year> Pickups` or `<year> Drop-offs` tab for
+4. Takes a lock on the order in the `TREE_RECYCLING_DB` D1 database (see
+   below). If another notification for the same order holds it, answers
+   `200` without doing anything.
+5. Appends the row to the `<year> Pickups` or `<year> Drop-offs` tab for
    production Square, or the matching `… Test` tab for Sandbox (creating the
-   tab if needed), unless that order ID is already in the tab. Square retries notifications, so duplicates are expected.
+   tab if needed), unless that order ID is already in the tab.
+6. Removes the lock.
+
+Square sends several `payment.updated` notifications per payment, sometimes
+at the same moment, and retries any that fail. Every one that arrives after
+the payment completes would record the order. Checking the tab for the order
+ID isn't enough by itself: two notifications can both check before either
+has added its row. The lock (`orderLock.ts`) closes that gap. Taking it is a
+single database statement, so only one notification at a time can record an
+order, and the rest skip it. The lock is removed when recording finishes or
+fails. A lock left behind by a function that was stopped partway expires
+after 30 seconds, before Square's first retry a minute later. The sheet
+remains the only record of what has been added; the database normally holds
+nothing. Its one table, `order_locks`, is created on first use.
 
 Errors return `500`, so Square retries. Because every detail lives on the
 Square order, any missing row can be rebuilt from Square.
@@ -327,6 +343,7 @@ the site uses Sandbox and the test tabs.
 | `GOOGLE_MAPS_API_KEY` | Secret | Restricted to the Address Validation API. |
 | `GOOGLE_SERVICE_ACCOUNT` | Secret | The service account's JSON key on one line. In Cloudflare, paste it without surrounding quotes. |
 | `TREE_SHEET_ID` | Text | The "Tree Recycling" spreadsheet's ID, from its address. |
+| `TREE_RECYCLING_DB` | D1 binding | The `tree-recycling` D1 database (see [Order lock database](#order-lock-database)). Locally, `run-wrangler.sh` binds a local database. |
 
 No address settings are needed: Square's return link uses the address the
 customer started from, and the webhook verifies signatures against the address
@@ -346,8 +363,23 @@ it was called on.
   Google Sheets API enabled, billing with a budget alert, one API key, and one
   service account (`tree-sheet@…`) shared as Editor on the spreadsheet.
 - **Cloudflare:** the `troop150-website` Pages project, connected to
-  pdxtroop150/troop150-website through Cloudflare's GitHub app, and a free
-  Zero Trust organization for preview access.
+  pdxtroop150/troop150-website through Cloudflare's GitHub app, the
+  `tree-recycling` D1 database, and a free Zero Trust organization for
+  preview access.
+
+#### Order lock database
+
+The webhook needs a D1 database bound as `TREE_RECYCLING_DB` in both Preview
+and Production; without it, notifications fail with `500` (and Square keeps
+retrying for 24 hours). One database serves both, since order IDs from
+Sandbox and production never collide.
+
+1. Cloudflare dashboard → **Storage & databases → D1 SQL database → Create
+   database**, named `tree-recycling`. No tables or setup are needed.
+2. **Workers & Pages → troop150-website → Settings → Bindings → Add → D1
+   database**, variable name `TREE_RECYCLING_DB`, database `tree-recycling`.
+   Do this for both the **Production** and **Preview** environments.
+3. Bindings take effect on the next deployment.
 
 #### Square Sandbox webhook
 
@@ -411,7 +443,11 @@ To check from a terminal: an unsigned `POST` to the webhook path should return
    ```
 
    With no ID it uses your latest completed Sandbox payment. The second
-   response should say `already recorded`.
+   response should say `already recorded`. Add `--parallel` to send them all
+   at once as separate events; for a payment not yet in the tab, exactly one
+   should say `added`. (Square's own Sandbox notification also goes to the
+   preview, which writes to the same test tab, so it may record the payment
+   first.)
 5. `npm test` runs the Vitest suite. `npx astro check` and
    `npx tsc --noEmit -p functions/tree-recycling/tsconfig.json` type-check the
    site and the functions.

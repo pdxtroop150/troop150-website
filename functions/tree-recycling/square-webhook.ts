@@ -2,10 +2,14 @@
 // Square calls this when a payment changes. Once a website payment is
 // COMPLETED, the request is added to the sheet's pickup or drop-off tab. Responding with an
 // error makes Square retry, so failures return 500.
+//
+// Square sends several notifications per payment, sometimes at the same time,
+// so each order is recorded while holding a lock on it (see orderLock).
 import type { PagesFunction } from "@cloudflare/workers-types";
 import { json, type TreeRecyclingEnv } from "../../src/lib/treeRecycling/functionEnv";
+import { withOrderLock } from "../../src/lib/treeRecycling/orderLock";
 import { sheetTabName, type Service } from "../../src/lib/treeRecycling/settings";
-import { appendRequestRow } from "../../src/lib/treeRecycling/sheets";
+import { appendRequestRow, type SheetRow } from "../../src/lib/treeRecycling/sheets";
 import {
   getOrder,
   getPayment,
@@ -27,8 +31,8 @@ interface PaymentEvent {
 }
 
 export const onRequestPost: PagesFunction<TreeRecyclingEnv> = async ({ request, env }) => {
-  if (!env.SQUARE_WEBHOOK_SIGNATURE_KEY) {
-    console.error("SQUARE_WEBHOOK_SIGNATURE_KEY must be set");
+  if (!env.SQUARE_WEBHOOK_SIGNATURE_KEY || !env.TREE_RECYCLING_DB) {
+    console.error("SQUARE_WEBHOOK_SIGNATURE_KEY and the TREE_RECYCLING_DB binding must be set");
     return json({ error: "Webhook is not configured" }, 500);
   }
 
@@ -77,7 +81,7 @@ export const onRequestPost: PagesFunction<TreeRecyclingEnv> = async ({ request, 
     // Real payments go on the season's tabs and Sandbox payments on its test
     // tabs. Columns a drop-off tab doesn't have are left out.
     const tab = sheetTabName(isProduction(env), service);
-    const added = await appendRequestRow(env, tab, service, {
+    const row: SheetRow = {
       "Square Order ID": order.id,
       "Paid At": payment.updated_at,
       Name: m.name ?? "",
@@ -95,8 +99,20 @@ export const onRequestPost: PagesFunction<TreeRecyclingEnv> = async ({ request, 
       "Payment Status": payment.status,
       "Heard About Us": m.referral ?? "",
       Notes: "",
+    };
+    const lock = await withOrderLock(env.TREE_RECYCLING_DB, order.id, () =>
+      appendRequestRow(env, tab, service, row),
+    );
+    if (!lock.locked) {
+      // Another notification for this order is recording it right now. If
+      // that fails, Square retries that notification.
+      return json({ recorded: "being recorded by another notification", tab, orderId: order.id });
+    }
+    return json({
+      recorded: lock.result ? "added" : "already recorded",
+      tab,
+      orderId: order.id,
     });
-    return json({ recorded: added ? "added" : "already recorded", tab, orderId: order.id });
   } catch (error) {
     console.error("Recording payment failed", error);
     return json({ error: "Recording failed" }, 500);

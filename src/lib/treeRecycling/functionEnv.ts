@@ -1,9 +1,10 @@
 // Environment and request helpers shared by the tree-recycling Pages Functions.
+import type { OrderLockEnv } from "./orderLock";
 import type { SheetsEnv } from "./sheets";
 import type { SquareEnv } from "./square";
 import type { RecyclingRequest } from "./settings";
 
-export interface TreeRecyclingEnv extends SquareEnv, SheetsEnv {
+export interface TreeRecyclingEnv extends SquareEnv, SheetsEnv, OrderLockEnv {
   SQUARE_WEBHOOK_SIGNATURE_KEY: string;
   GOOGLE_MAPS_API_KEY: string;
 }

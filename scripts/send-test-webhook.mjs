@@ -3,12 +3,13 @@
 // square-webhook function, as Square would after a Sandbox payment.
 //
 // Usage:
-//   node scripts/send-test-webhook.mjs [payment-or-order-id] [--times N]
+//   node scripts/send-test-webhook.mjs [payment-or-order-id] [--times N] [--parallel]
 //
 // With no ID, uses the most recent completed payment in your Square Sandbox.
 // Otherwise pass a payment or order ID from the Sandbox Square Dashboard.
 // --times 2 sends the same notification twice to check that only one sheet
-// row is added. Reads .dev.vars for the Square
+// row is added. --parallel sends them all at once, each as its own event, the
+// way Square sometimes does. Reads .dev.vars for the Square
 // Sandbox token and signature key.
 import { createHmac, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -27,6 +28,7 @@ function readDevVars() {
 const args = process.argv.slice(2);
 const timesIndex = args.indexOf("--times");
 const times = timesIndex >= 0 ? Number(args[timesIndex + 1]) : 1;
+const parallel = args.includes("--parallel");
 const id = args.find((arg, i) => !arg.startsWith("--") && (timesIndex < 0 || i !== timesIndex + 1));
 
 // The local Wrangler server, which runs the site's functions.
@@ -66,22 +68,36 @@ if (!id) {
   }
 }
 
-const body = JSON.stringify({
-  merchant_id: "local-test",
-  type: "payment.updated",
-  event_id: randomUUID(),
-  created_at: new Date().toISOString(),
-  data: { type: "payment", id: paymentId, object: { payment: { id: paymentId } } },
-});
-const signature = createHmac("sha256", env.SQUARE_WEBHOOK_SIGNATURE_KEY)
-  .update(WEBHOOK_URL + body)
-  .digest("base64");
+function notification() {
+  const body = JSON.stringify({
+    merchant_id: "local-test",
+    type: "payment.updated",
+    event_id: randomUUID(),
+    created_at: new Date().toISOString(),
+    data: { type: "payment", id: paymentId, object: { payment: { id: paymentId } } },
+  });
+  const signature = createHmac("sha256", env.SQUARE_WEBHOOK_SIGNATURE_KEY)
+    .update(WEBHOOK_URL + body)
+    .digest("base64");
+  return { body, signature };
+}
 
-for (let i = 0; i < times; i++) {
+async function send({ body, signature }) {
   const response = await fetch(WEBHOOK_URL, {
     method: "POST",
     headers: { "Content-Type": "application/json", "x-square-hmacsha256-signature": signature },
     body,
   });
-  console.log(`${response.status} ${await response.text()}`);
+  return `${response.status} ${await response.text()}`;
+}
+
+if (parallel) {
+  const results = await Promise.all(Array.from({ length: times }, () => send(notification())));
+  results.forEach((result) => console.log(result));
+} else {
+  // A retried notification: the same event each time.
+  const same = notification();
+  for (let i = 0; i < times; i++) {
+    console.log(await send(same));
+  }
 }
